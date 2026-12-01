@@ -141,9 +141,9 @@ struct StudioView: View {
                             ZStack {
                                 PreviewBackground(kind:m.showMask ? "黑色":m.background)
                                 if let image=m.showMask ? m.mask:m.preview {
-                                    FadePreview(image:image).environmentObject(m)
+                                    FadePreview(image:image,interaction:m.fadeInteraction).environmentObject(m)
                                 } else if let original=m.original, !m.showMask {
-                                    FadePreview(image:original).environmentObject(m)
+                                    FadePreview(image:original,interaction:m.fadeInteraction).environmentObject(m)
                                 } else {
                                     VStack(spacing:12) {
                                         Image(systemName:"square.on.square.dashed").font(.system(size:32,weight:.light)).foregroundStyle(StudioTheme.lime)
@@ -174,7 +174,7 @@ struct StudioView: View {
                                 Text("/ "+String(format:"%.2f s",m.source == nil ? 0:m.duration)).font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
                                 Spacer()
                                 if m.busy {Button("取消",action:m.cancel)}
-                                else {Toggle("遮罩",isOn:Binding(get:{m.config.bottomFadeEnabled ?? false},set:{m.config.bottomFadeEnabled=$0})).toggleStyle(.checkbox).fixedSize();Button("时间轴管理"){m.timelineSettings=true}.disabled(m.source==nil);Button("分析预览",action:m.renderPreview).buttonStyle(StudioButtonStyle(primary:true)).disabled(m.source==nil)}
+                                else {if m.config.bottomFadeEnabled == true {FadeAngleControl(interaction:m.fadeInteraction).environmentObject(m)};Toggle("遮罩",isOn:Binding(get:{m.config.bottomFadeEnabled ?? false},set:{m.config.bottomFadeEnabled=$0})).toggleStyle(.checkbox).fixedSize();Button("时间轴管理"){m.timelineSettings=true}.disabled(m.source==nil);Button("分析预览",action:m.renderPreview).buttonStyle(StudioButtonStyle(primary:true)).disabled(m.source==nil)}
                             }
                             VideoTimelineStrip().environmentObject(m)
                             HStack(alignment:.firstTextBaseline,spacing:8) {
@@ -404,6 +404,37 @@ struct GreenGradeControls:View {
     }
 }
 
+// Transient angle changes are observed only by the control and fade preview.
+@MainActor final class FadeInteraction:ObservableObject {
+    @Published var angle:Double?
+}
+struct FadeAngleControl:View {
+    @EnvironmentObject var m:StudioModel
+    @ObservedObject var interaction:FadeInteraction
+    @State private var editing=false
+    private func commit() {
+        if let angle=interaction.angle {m.config.bottomFadeAngle=angle}
+        interaction.angle=nil
+    }
+    var body:some View {
+        HStack(spacing:6) {
+            Text("角度").foregroundStyle(.secondary)
+            Slider(value:Binding(get:{interaction.angle ?? m.config.bottomFadeAngle ?? 0},set:{value in
+                if editing {interaction.angle=value} else {m.config.bottomFadeAngle=value}
+            }),in:-180...180,onEditingChanged:{active in
+                editing=active
+                if !active {commit()}
+            }).frame(width:110).accessibilityLabel("蒙版角度")
+            Text(String(format:"%.0f°",interaction.angle ?? m.config.bottomFadeAngle ?? 0))
+                .monospacedDigit().frame(width:40,alignment:.trailing).foregroundStyle(StudioTheme.lime)
+            Button {interaction.angle=nil;m.config.bottomFadeAngle=0} label:{Image(systemName:"arrow.counterclockwise")}
+                .buttonStyle(.plain).help("重置蒙版角度")
+        }.font(.system(size:11)).fixedSize().padding(.trailing,10)
+            .transaction {$0.animation=nil}
+            .onDisappear {commit()}
+    }
+}
+
 struct BottomFadeControls:View {
     @EnvironmentObject var m:StudioModel
     var body:some View {
@@ -414,14 +445,6 @@ struct BottomFadeControls:View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text(String(format:"开始 %.0f%% · 透明 %.0f%%",(m.config.bottomFadeStart ?? 0.7)*100,(m.config.bottomFadeEnd ?? 1)*100))
                     .font(.caption).monospacedDigit()
-                HStack {
-                    Text("蒙版角度")
-                    Spacer()
-                    Text(String(format:"%.0f°",m.config.bottomFadeAngle ?? 0)).monospacedDigit().foregroundStyle(StudioTheme.lime)
-                }
-                Slider(value:Binding(get:{m.config.bottomFadeAngle ?? 0},set:{m.config.bottomFadeAngle=$0}),in:-180...180,step:1)
-                    .accessibilityLabel("蒙版角度")
-                Button("重置角度"){m.config.bottomFadeAngle=0}
                 Button("重置渐隐范围"){m.config.bottomFadeStart=0.7;m.config.bottomFadeEnd=1}
                 if m.preview == nil {Text("无需分析即可在原片参考上拖动遮罩。").font(.caption).foregroundStyle(.secondary)}
             }
@@ -432,23 +455,24 @@ struct BottomFadeControls:View {
 struct FadePreview:View {
     @EnvironmentObject var m:StudioModel
     var image:NSImage
+    @ObservedObject var interaction:FadeInteraction
     @State private var draft: AIConfig?
     @State private var activeHandle: Bool?
     @State private var hoveredHandle: Bool?
     @State private var initialValue=0.0
-    private var displayedConfig: AIConfig {draft ?? m.config}
-    // Keep local drag updates inexpensive while sharing the export curve and projection.
-    func fadeMask()->NSImage {
-        let width=192,height=192
-        let projection=BottomFade.Projection(angle:displayedConfig.bottomFadeAngle ?? 0,aspect:image.size.width/image.size.height)
-        var bytes=[UInt8](repeating:255,count:width*height*4)
-        for y in 0..<height {for x in 0..<width {
-            let position=projection.position(x:(Double(x)+0.5)/Double(width),y:(Double(y)+0.5)/Double(height))
-            bytes[(y*width+x)*4+3]=UInt8(BottomFade.factor(position:position,config:displayedConfig,time:m.position)*255)
-        }}
-        let provider=CGDataProvider(data:Data(bytes) as CFData)!
-        let cg=CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.last.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)!
-        return NSImage(cgImage:cg,size:NSSize(width:width,height:height))
+    private var displayedConfig: AIConfig {
+        var config=draft ?? m.config
+        if let angle=interaction.angle {config.bottomFadeAngle=angle}
+        return config
+    }
+    // Native gradient compositing avoids allocating/uploading a bitmap on every mouse event.
+    func fadeMask(size:CGSize)->some View {
+        let config=displayedConfig
+        let endpoints=BottomFade.gradientEndpoints(angle:config.bottomFadeAngle ?? 0,aspect:size.width/size.height)
+        let stops=BottomFade.gradientSamples(config:config,time:m.position).map {
+            Gradient.Stop(color:Color.white.opacity(Double($0.alpha)),location:$0.position)
+        }
+        return LinearGradient(stops:stops,startPoint:UnitPoint(x:endpoints.0.x,y:endpoints.0.y),endPoint:UnitPoint(x:endpoints.1.x,y:endpoints.1.y))
     }
     var body:some View {
         GeometryReader {geo in
@@ -458,12 +482,13 @@ struct FadePreview:View {
                 // Black behind the mask makes faded Alpha pixels display as black.
                 if m.showMask {Color.black}
                 Image(nsImage:image).resizable()
-                    .mask(Image(nsImage:fadeMask()).resizable())
+                    .mask(fadeMask(size:size))
                 if m.config.bottomFadeEnabled == true {
                     handle(start:true,size:size)
                     handle(start:false,size:size)
                 }
             }.frame(width:size.width,height:size.height).clipped()
+                .transaction {$0.animation=nil}
                 .coordinateSpace(name:"fadeImage")
                 .position(x:geo.size.width/2,y:geo.size.height/2)
         }

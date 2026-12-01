@@ -180,6 +180,19 @@ enum GreenGrade {
 
 /// Aspect-correct, clockwise rotation of a linear fade; zero preserves legacy vertical fades.
 enum BottomFade {
+    static func gradientEndpoints(angle:Double,aspect:Double)->(CGPoint,CGPoint) {
+        let radians=angle * .pi / 180,nx = -sin(radians),ny=cos(radians)
+        let radius=(abs(nx)*aspect+abs(ny))/2
+        return (CGPoint(x:0.5-nx*radius/aspect,y:0.5-ny*radius),CGPoint(x:0.5+nx*radius/aspect,y:0.5+ny*radius))
+    }
+    static func gradientSamples(config:AIConfig,time:Double)->[(position:Double,alpha:Float)] {
+        let start=config.bottomFadeStart ?? 0.7,end=config.bottomFadeEnd ?? 1
+        var positions=[0.0]
+        positions += (0...64).map {start+(end-start)*Double($0)/64}
+        positions.append(1)
+        return positions.map {($0,factor(position:$0,config:config,time:time))}
+    }
+
     struct Projection {
         let dx:Double
         let dy:Double

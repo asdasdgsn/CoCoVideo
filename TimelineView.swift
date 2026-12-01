@@ -56,7 +56,7 @@ struct TimelineEditor:View {
                 }.frame(maxWidth:.infinity)
                 VStack(spacing:10) {
                     if let image=m.preview ?? m.original {
-                        FadePreview(image:image).environmentObject(m).frame(width:210,height:240)
+                        FadePreview(image:image,interaction:m.fadeInteraction).environmentObject(m).frame(width:210,height:240)
                         Text(m.preview == nil ? "原片参考 · 未生成抠图":"当前帧抠图 · 蒙版预览").font(.caption).foregroundStyle(.secondary)
                     } else {Text("导入素材即可调整遮罩").foregroundStyle(.secondary).frame(width:210,height:240)}
                     Text(String(format:"蒙版强度 %.0f%%",(m.config.bottomFadeEnabled == true ? Timeline.fadeStrength(at:m.position,config:m.config):0)*100)).monospacedDigit()

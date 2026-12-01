@@ -68,6 +68,7 @@ import UniformTypeIdentifiers
     }
     @Published var preview:NSImage?
     @Published var mask:NSImage?
+    let fadeInteraction=FadeInteraction()
     @Published var config=AIConfig()
     @Published var position=0.0
     @Published var duration=1.0

@@ -30,6 +30,26 @@ import Foundation
     if angle==180 {precondition(abs(projection.position(x:0.3,y:0)-1)<1e-9)}
    }
   }
+  for aspect in [0.5,1.0,2.0] {
+   for angle in [-180.0,-90,-45,0,45,90,180] {
+    let endpoints=BottomFade.gradientEndpoints(angle:angle,aspect:aspect)
+    let projection=BottomFade.Projection(angle:angle,aspect:aspect)
+    precondition(abs(projection.position(x:endpoints.0.x,y:endpoints.0.y))<1e-8)
+    precondition(abs(projection.position(x:endpoints.1.x,y:endpoints.1.y)-1)<1e-8)
+   }
+  }
+  for range in [(0.0,1.0),(0.4,0.401),(0.2,0.8)] {
+   c.bottomFadeStart=range.0;c.bottomFadeEnd=range.1
+   let stops=BottomFade.gradientSamples(config:c,time:0)
+   for i in 0...1000 {
+    let position=Double(i)/1000
+    let hi=stops.firstIndex(where:{$0.position>=position}) ?? (stops.count-1)
+    let lo=max(0,hi-1),a=stops[lo],b=stops[hi]
+    let t=Float((position-a.position)/max(1e-12,b.position-a.position))
+    let interpolated=a.alpha+(b.alpha-a.alpha)*t
+    precondition(abs(interpolated-BottomFade.factor(position:position,config:c))<0.00025)
+   }
+  }
   c.bottomFadeAngle=181
   do {try c.validate();fatalError("invalid angle accepted")} catch {}
   c.bottomFadeAngle=Double.nan
