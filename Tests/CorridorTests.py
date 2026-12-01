@@ -25,6 +25,19 @@ class PostTests(unittest.TestCase):
   inside=finish_frame(self.rgb,self.fg,self.a,c,4)
   self.assertTrue(np.all(outside[:,:,3]==128));self.assertTrue(np.all(inside[-1,:,3]<128))
   self.assertTrue(np.all(outside[:,:,:3]==inside[:,:,:3]))
+ def test_rotated_fade(self):
+  for angle in [90,-90,180,45]:
+   c={'bottomFadeEnabled':True,'bottomFadeStart':.2,'bottomFadeEnd':.8,'bottomFadeAngle':angle}
+   r=finish_frame(self.rgb,self.fg,self.a,c)
+   if angle==90:
+    self.assertTrue(np.all(r[:,0,3]==0));self.assertTrue(np.all(r[:,-1,3]==128))
+   elif angle==-90:
+    self.assertTrue(np.all(r[:,0,3]==128));self.assertTrue(np.all(r[:,-1,3]==0))
+   elif angle==180:
+    self.assertTrue(np.all(r[0,:,3]==0));self.assertTrue(np.all(r[-1,:,3]==128))
+   else:
+    self.assertLess(r[-1,0,3],r[0,-1,3])
+   self.assertTrue(np.all(r[:,:,:3]==102))
  def test_grade_does_not_change_alpha(self):
   self.fg[:]=[.1,.7,.2]
   r=finish_frame(self.rgb,self.fg,self.a,{'greenGradeEnabled':True,'greenGradeAmount':1})

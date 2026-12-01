@@ -208,8 +208,8 @@ struct StudioView: View {
                 m.message="参数已更改，请重新导出；已保存的视频不会随预览调整而改变"
             }
             var before=old, after=new
-            before.bottomFadeEnabled=nil; before.bottomFadeStart=nil; before.bottomFadeEnd=nil
-            after.bottomFadeEnabled=nil; after.bottomFadeStart=nil; after.bottomFadeEnd=nil
+            before.bottomFadeEnabled=nil; before.bottomFadeStart=nil; before.bottomFadeEnd=nil; before.bottomFadeAngle=nil
+            after.bottomFadeEnabled=nil; after.bottomFadeStart=nil; after.bottomFadeEnd=nil; after.bottomFadeAngle=nil
             before.exportCodec=nil; before.exportFPS=nil; before.exportAlphaMode=nil
             after.exportCodec=nil; after.exportFPS=nil; after.exportAlphaMode=nil
             if before != after {m.stale=true}
@@ -410,10 +410,18 @@ struct BottomFadeControls:View {
         VStack(alignment:.leading,spacing:10) {
             Toggle("底部渐隐",isOn:Binding(get:{m.config.bottomFadeEnabled ?? false},set:{m.config.bottomFadeEnabled=$0}))
             if m.config.bottomFadeEnabled == true {
-                Text("在右侧预览上下拖动两条横线，实时调整渐隐范围。范围按画面高度计算，导出时同步应用。")
+                Text("拖动预览中的两条范围线调整渐隐，旋转角度可改变渐隐方向；预览与导出同步。")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(String(format:"开始 %.0f%% · 透明 %.0f%%",(m.config.bottomFadeStart ?? 0.7)*100,(m.config.bottomFadeEnd ?? 1)*100))
                     .font(.caption).monospacedDigit()
+                HStack {
+                    Text("蒙版角度")
+                    Spacer()
+                    Text(String(format:"%.0f°",m.config.bottomFadeAngle ?? 0)).monospacedDigit().foregroundStyle(StudioTheme.lime)
+                }
+                Slider(value:Binding(get:{m.config.bottomFadeAngle ?? 0},set:{m.config.bottomFadeAngle=$0}),in:-180...180,step:1)
+                    .accessibilityLabel("蒙版角度")
+                Button("重置角度"){m.config.bottomFadeAngle=0}
                 Button("重置渐隐范围"){m.config.bottomFadeStart=0.7;m.config.bottomFadeEnd=1}
                 if m.preview == nil {Text("无需分析即可在原片参考上拖动遮罩。").font(.caption).foregroundStyle(.secondary)}
             }
@@ -429,15 +437,18 @@ struct FadePreview:View {
     @State private var hoveredHandle: Bool?
     @State private var initialValue=0.0
     private var displayedConfig: AIConfig {draft ?? m.config}
-    // Drag updates are local; publish one configuration only when the mouse is released.
-    // A one-column bitmap uses precisely the same per-row curve as exported frames.
+    // Keep local drag updates inexpensive while sharing the export curve and projection.
     func fadeMask()->NSImage {
-        let height=256 // Lightweight UI mask; export retains full-resolution alpha.
-        var bytes=[UInt8](repeating:255,count:height*4)
-        for y in 0..<height {bytes[y*4+3]=UInt8(BottomFade.factor(y:(Double(y)+0.5)/Double(height),config:displayedConfig,time:m.position)*255)}
+        let width=192,height=192
+        let projection=BottomFade.Projection(angle:displayedConfig.bottomFadeAngle ?? 0,aspect:image.size.width/image.size.height)
+        var bytes=[UInt8](repeating:255,count:width*height*4)
+        for y in 0..<height {for x in 0..<width {
+            let position=projection.position(x:(Double(x)+0.5)/Double(width),y:(Double(y)+0.5)/Double(height))
+            bytes[(y*width+x)*4+3]=UInt8(BottomFade.factor(position:position,config:displayedConfig,time:m.position)*255)
+        }}
         let provider=CGDataProvider(data:Data(bytes) as CFData)!
-        let cg=CGImage(width:1,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.last.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)!
-        return NSImage(cgImage:cg,size:NSSize(width:1,height:height))
+        let cg=CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:width*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.last.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)!
+        return NSImage(cgImage:cg,size:NSSize(width:width,height:height))
     }
     var body:some View {
         GeometryReader {geo in
@@ -452,7 +463,7 @@ struct FadePreview:View {
                     handle(start:true,size:size)
                     handle(start:false,size:size)
                 }
-            }.frame(width:size.width,height:size.height)
+            }.frame(width:size.width,height:size.height).clipped()
                 .coordinateSpace(name:"fadeImage")
                 .position(x:geo.size.width/2,y:geo.size.height/2)
         }
@@ -460,17 +471,23 @@ struct FadePreview:View {
     func handle(start:Bool,size:CGSize)->some View {
         let value=start ? (displayedConfig.bottomFadeStart ?? 0.7):(displayedConfig.bottomFadeEnd ?? 1)
         let highlighted=activeHandle==start || hoveredHandle==start
-        return ZStack {
-            Rectangle().fill(highlighted ? Color.white:StudioTheme.lime).frame(height:highlighted ? 2:1)
-            HStack {
-                Text((start ? "开始渐隐 ↕":"完全透明 ↕") + String(format:"  %.0f%%",value*100))
-                    .font(.caption.bold()).monospacedDigit().padding(.horizontal,9).padding(.vertical,5)
-                    .background(highlighted ? StudioTheme.lime:Color.black.opacity(0.8))
-                    .foregroundStyle(highlighted ? Color.black:Color.white).cornerRadius(6)
-                    .offset(y:start ? 13:-13)
-                Spacer()
-            }.padding(.horizontal,6)
-        }.frame(width:size.width,height:44).contentShape(Rectangle())
+        let projection=BottomFade.Projection(angle:displayedConfig.bottomFadeAngle ?? 0,aspect:size.width/size.height)
+        let (a,b)=projection.segment(value:value,width:size.width,height:size.height)
+        let line=Path {p in p.move(to:a);p.addLine(to:b)}
+        let center=CGPoint(x:(a.x+b.x)/2,y:(a.y+b.y)/2)
+        let labelCenter=CGPoint(x:min(max(65,center.x),max(65,size.width-65)),y:min(max(16,center.y),size.height-16))
+        var hitArea=line.strokedPath(StrokeStyle(lineWidth:44,lineCap:.round))
+        hitArea.addRect(CGRect(x:labelCenter.x-65,y:labelCenter.y-16,width:130,height:32))
+        return ZStack(alignment:.topLeading) {
+            line.stroke(highlighted ? Color.white:StudioTheme.lime,lineWidth:highlighted ? 2:1)
+            Text((start ? "开始渐隐":"完全透明") + String(format:"  %.0f%%",value*100))
+                .font(.caption.bold()).monospacedDigit().padding(.horizontal,9).padding(.vertical,5)
+                .background(highlighted ? StudioTheme.lime:Color.black.opacity(0.8))
+                .foregroundStyle(highlighted ? Color.black:Color.white).cornerRadius(6)
+                .position(labelCenter)
+                .allowsHitTesting(false)
+        }.frame(width:size.width,height:size.height)
+            .contentShape(hitArea)
             .onHover {inside in hoveredHandle=inside ? start:nil}
             .gesture(DragGesture(minimumDistance:0,coordinateSpace:.named("fadeImage"))
                 .onChanged {v in
@@ -478,7 +495,7 @@ struct FadePreview:View {
                     if activeHandle == nil {
                         draft=m.config;initialValue=value;activeHandle=start
                     }
-                    let y=min(1,max(0,initialValue+v.translation.height/size.height))
+                    let y=min(1,max(0,initialValue+projection.dx*v.translation.width/size.width+projection.dy*v.translation.height/size.height))
                     var next=draft ?? m.config
                     if start {next.bottomFadeStart=min(y,(next.bottomFadeEnd ?? 1)-0.001)}
                     else {next.bottomFadeEnd=max(y,(next.bottomFadeStart ?? 0.7)+0.001)}
@@ -496,7 +513,7 @@ struct FadePreview:View {
             .transaction {$0.animation=nil}
             .accessibilityLabel(start ? "开始渐隐":"完全透明")
             .accessibilityValue(String(format:"%.0f%%",value*100))
-            .position(x:size.width/2,y:value*size.height)
+
     }
 }
 

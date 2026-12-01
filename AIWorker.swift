@@ -129,6 +129,7 @@ final class Pipeline {
         }
         let screenField=(config.adaptiveScreen ?? true) ? ScreenField(rgba:rgba,width:w,height:h,mask:edgeBytes,key:activeConfig.key,zones:config.zones):nil
         let effects=EffectReference(rgba:rgba,width:w,height:h,zones:config.zones,config:activeConfig,screen:screenField)
+        let fadeProjection=BottomFade.Projection(angle:config.bottomFadeAngle ?? 0,aspect:Double(w)/Double(h))
         var displayMask=[UInt8](repeating:0,count:w*h)
         for y in 0..<h {
             for x in 0..<w {
@@ -141,7 +142,7 @@ final class Pipeline {
                 let keyed=Matte.pixel(p,mask:Float(maskBytes[index])/255,edgeMask:Float(edgeBytes[index])/255,correction:correction,config:pixelConfig,foreground:effects.color(x:x,y:y,zone:zone?.id))
                 let inGradeRegion=config.zones.contains{$0.kind=="grade" && $0.contains((Double(x)+0.5)/Double(w),(Double(y)+0.5)/Double(h))}
                 let graded=GreenGrade.apply(keyed,correction:correction,config:config,inGradeRegion:inGradeRegion)
-                let result=BottomFade.apply(graded,y:(Double(y)+0.5)/Double(h),config:config)
+                let result=MattePixel(rgb:graded.rgb,a:graded.a*BottomFade.factor(position:fadeProjection.position(x:(Double(x)+0.5)/Double(w),y:(Double(y)+0.5)/Double(h)),config:config))
                 // Store straight RGBA in CGImage; CoreImage handles premultiplication when rendering.
                 rgba[i]=UInt8(Matte.clamp(result.rgb.r)*255)
                 rgba[i+1]=UInt8(Matte.clamp(result.rgb.g)*255)
@@ -274,10 +275,11 @@ func png(_ image:CGImage,_ url:URL) throws {
                     CVPixelBufferLockBaseAddress(target,[])
                     let dest=CVPixelBufferGetBaseAddress(target)!.assumingMemoryBound(to:UInt8.self)
                     let stride=CVPixelBufferGetBytesPerRow(target)
+                    let fadeProjection=BottomFade.Projection(angle:config.bottomFadeAngle ?? 0,aspect:Double(result.width)/Double(result.height))
                     for y in 0..<result.height {
                         for x in 0..<result.width {
                             let src=y*result.bytesPerRow+x*4, dst=y*stride+x*4
-                            let alpha=UInt8(Float(bytes[src+3])*BottomFade.factor(y:(Double(y)+0.5)/Double(result.height),config:config,time:selected.start+timestamp.seconds))
+                            let alpha=UInt8(Float(bytes[src+3])*BottomFade.factor(position:fadeProjection.position(x:(Double(x)+0.5)/Double(result.width),y:(Double(y)+0.5)/Double(result.height)),config:config,time:selected.start+timestamp.seconds))
                             let scale:Float=(config.exportAlphaMode ?? "premultiplied")=="premultiplied" ? Float(alpha)/255:1
                             // Bake the associated RGB expected by the tested Jianying import path.
                             dest[dst]=UInt8((Float(bytes[src+2])*scale).rounded())

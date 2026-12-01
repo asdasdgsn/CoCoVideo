@@ -56,8 +56,11 @@ def finish_frame(rgb,fg,alpha,c,time=0):
   gray=(fg*np.array([.2126,.7152,.0722])).sum(2)
   fg+=(gray[:,:,None]-fg)*amount[:,:,None]
  if c.get('bottomFadeEnabled',False):
-  # Same top-to-bottom endpoints as the Swift preview.
-  y=((np.arange(h,dtype=np.float32)+.5)/h)[:,None]
+  # Clockwise range-line rotation, corrected for the video aspect ratio.
+  angle=np.deg2rad(c.get('bottomFadeAngle') or 0)
+  nx,ny=-np.sin(angle),np.cos(angle)
+  extent=max(1e-6,abs(nx)*w/h+abs(ny))
+  y=.5+(nx*(xx-.5)*w/h+ny*(yy-.5))/extent
   a*=1-smooth(c.get('bottomFadeStart',.7),c.get('bottomFadeEnd',1),y)*fade_strength(time,c)
  return np.rint(np.clip(np.dstack((fg,a)),0,1)*255).astype('uint8')
 

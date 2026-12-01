@@ -33,6 +33,7 @@ struct AIConfig: Codable, Equatable {
     var bottomFadeEnabled: Bool?
     var bottomFadeStart: Double?
     var bottomFadeEnd: Double?
+    var bottomFadeAngle: Double?
     var enabled = true
     var autoKey = true
     var adaptiveScreen: Bool?
@@ -60,7 +61,7 @@ struct AIConfig: Codable, Equatable {
         guard ["prores","hevc"].contains(exportCodec ?? "prores"), exportFPS == nil || [25,30].contains(exportFPS!) else {throw NSError(domain:"配置",code:4,userInfo:[NSLocalizedDescriptionKey:"导出编码或帧率无效"])}
         guard ["premultiplied","straight"].contains(exportAlphaMode ?? "premultiplied") else {throw NSError(domain:"配置",code:5,userInfo:[NSLocalizedDescriptionKey:"透明合成模式无效"])}
         let start=bottomFadeStart ?? 0.7, end=bottomFadeEnd ?? 1
-        guard start.isFinite, end.isFinite, start >= 0, end <= 1, end-start >= 0.001 else {
+        guard (bottomFadeAngle ?? 0).isFinite, (-180...180).contains(bottomFadeAngle ?? 0), start.isFinite, end.isFinite, start >= 0, end <= 1, end-start >= 0.001 else {
             throw NSError(domain:"配置",code:3,userInfo:[NSLocalizedDescriptionKey:"渐隐范围无效。"])
         }
         guard (greenGradeAmount ?? 0.65).isFinite, (0...1).contains(greenGradeAmount ?? 0.65),
@@ -177,12 +178,40 @@ enum GreenGrade {
     }
 }
 
-/// Normalized top-to-bottom coordinates shared by preview and export.
+/// Aspect-correct, clockwise rotation of a linear fade; zero preserves legacy vertical fades.
 enum BottomFade {
+    struct Projection {
+        let dx:Double
+        let dy:Double
+        init(angle:Double,aspect:Double) {
+            let radians=angle * .pi / 180
+            let nx = -sin(radians), ny=cos(radians)
+            let extent=max(0.000001,abs(nx)*aspect+abs(ny))
+            dx=nx*aspect/extent;dy=ny/extent
+        }
+        func position(x:Double,y:Double)->Double {0.5+dx*(x-0.5)+dy*(y-0.5)}
+        // Intersection of the range line with the actual video rectangle.
+        func segment(value:Double,width:Double,height:Double)->(CGPoint,CGPoint) {
+            var points:[CGPoint]=[]
+            func append(_ x:Double,_ y:Double) {
+                if x >= -1e-8 && x <= 1+1e-8 && y >= -1e-8 && y <= 1+1e-8 {
+                    let p=CGPoint(x:min(1,max(0,x))*width,y:min(1,max(0,y))*height)
+                    if !points.contains(where:{hypot($0.x-p.x,$0.y-p.y)<0.0001}) {points.append(p)}
+                }
+            }
+            if abs(dy)>1e-8 {for x in [0.0,1.0] {append(x,0.5+(value-0.5-dx*(x-0.5))/dy)}}
+            if abs(dx)>1e-8 {for y in [0.0,1.0] {append(0.5+(value-0.5-dy*(y-0.5))/dx,y)}}
+            let fallback=CGPoint(x:width/2,y:height/2)
+            return (points.first ?? fallback,points.last ?? fallback)
+        }
+    }
     static func factor(y:Double,config:AIConfig,time:Double=0)->Float {
+        factor(position:y,config:config,time:time)
+    }
+    static func factor(position:Double,config:AIConfig,time:Double=0)->Float {
         guard config.bottomFadeEnabled == true else {return 1}
         let start=config.bottomFadeStart ?? 0.7, end=config.bottomFadeEnd ?? 1
-        let t=min(1,max(0,(y-start)/max(0.001,end-start)))
+        let t=min(1,max(0,(position-start)/max(0.001,end-start)))
         return 1-Float(t*t*(3-2*t))*Timeline.fadeStrength(at:time,config:config)
     }
     static func apply(_ pixel:MattePixel,y:Double,config:AIConfig)->MattePixel {
