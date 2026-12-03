@@ -2,6 +2,10 @@
 
 面向 Apple Silicon Mac 的本地视频抠像与透明 MOV 工作台。当前版本 **0.14.1**。
 
+[官网介绍](https://phiba.jdad.online/index.html#cocovideo) · [下载 Mac 版 0.14.1](https://phiba.jdad.online/downloads/CoCoVideo-0.14.1-arm64.zip) · [使用指南](docs/USAGE.md) · [开发与测试](docs/DEVELOPMENT.md) · [更新记录](CHANGELOG.md)
+
+安装包约 55 MB，适用于 Apple Silicon / macOS 14+。当前采用本地签名，尚未经过 Apple 公证。
+
 ## 功能
 
 - 视频和 GIF 导入；GIF 按一轮动画转换，保留透明背景，默认不执行绿幕抠除。
@@ -50,7 +54,7 @@ python3 Tests/GIFExportTests.py "$PWD/build/CoCoVideo.app"
 python3 Tests/AlphaCompatibilityTests.py "$PWD/build/CoCoVideo.app"
 ```
 
-更多独立测试见 `Tests/`。部分测试需要显式提供素材或单独安装的 CorridorKey 环境。
+GIF 测试会自动生成临时素材。完整依赖、更多编码与渐变测试、模型测试覆盖范围见 [开发与验证](docs/DEVELOPMENT.md)。
 
 ## 项目结构
 
@@ -70,3 +74,7 @@ CorridorKey、MLX 移植代码及权重是独立第三方项目，不包含在�
 FFmpeg 使用其具体构建对应的许可证。`build.sh` 会将所选构建的许可信息写入应用；公开分发包含 FFmpeg 的应用前，应另行满足对应构建的源码与通知义务。
 
 作者：[PHIBA](https://phiba.jdad.online/index.html)
+
+## 参与贡献
+
+问题反馈与 Pull Request 请参考 [贡献说明](CONTRIBUTING.md)。
